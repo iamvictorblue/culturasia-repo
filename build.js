@@ -7,6 +7,12 @@ const DOCS_DIR = path.resolve(__dirname, "docx");
 const PUBLIC_DIR = path.resolve(__dirname, "public");
 const ASSETS_DIR = path.resolve(__dirname, "EUROTRIP 2026");
 
+// Function to remove emojis
+function removeEmojis(text) {
+  if (!text || typeof text !== 'string') return text || '';
+  return text.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F900}-\u{1F9FF}\u{1F000}-\u{1F02F}\u{1F0A0}-\u{1F0FF}\u{200D}\u{23CF}\u{23E9}\u{23FA}\u{25AA}\u{25AB}\u{25FB}\u{25FC}\u{25FD}\u{25FE}\u{2B06}\u{2B07}\u{2B05}\u{2B0C}\u{2B50}\u{2B55}\u{3030}\u{303D}\u{3297}\u{3299}\u{1FAD0}-\u{1FAD9}\u{1FAE0}-\u{1FAE7}\u{1FAF0}-\u{1FAF6}]/gu, '');
+}
+
 /**
  * Resolve actual .docx filenames in a resilient way (ignores accents/case)
  */
@@ -203,9 +209,24 @@ async function convertDocxToHtml(docxPath) {
       "b => strong",
       "i => em",
     ],
+    convertImage: mammoth.images.imgElement(function(image) {
+      return image.read("base64").then(function(imageBuffer) {
+        return {
+          src: "data:" + image.contentType + ";base64," + imageBuffer
+        };
+      });
+    })
   });
+  
   // Post-process to enhance headings and leading paragraph
   const $ = cheerio.load(result.value);
+
+  // Remove emojis from text content only, preserving all HTML structure
+  $('*').contents().filter(function() {
+    return this.nodeType === 3; // Text nodes only
+  }).each(function() {
+    this.textContent = removeEmojis(this.textContent);
+  });
 
   // Promote strong-only paragraphs that look like headings
   $("p").each((_, el) => {
@@ -235,12 +256,47 @@ async function convertDocxToHtml(docxPath) {
     const label = /^(correo|email|e-mail|tel[eé]fono|telefono|whatsapp|coordinador|director|sitio web|web|redes sociales|instagram|facebook|qr|c[óo]digo qr|codigo qr|escanea|oficina|direcci[óo]n|horario|atenci[óo]n)(:|\b)/i;
     return label.test(text) && text.length <= 80;
   }
+  function looksLikeIncludeSectionLabel(text){
+    if (text.endsWith(":") && text.length <= 60) return true;
+    if (/^(En Corea del Sur|En Jap[óo]n)/i.test(text)) return true;
+    if (/^(SE[ÚU]L|BUS[ÁA]N|KIOTO|NARA|TOKIO|Monte Fuji|Tokio a tu manera|[ÚU]ltimos momentos)/i.test(text)) return true;
+    if (/^[🚅🎟️🇰🇷🚄✈️🦌⛩️🗼📸]/.test(text)) return true;
+    return false;
+  }
+  function looksLikePageTitle(text){
+    return /^(¿Qué incluye el viaje\?|¿Qué incluye el CulturAsiaTour\?)/i.test(text);
+  }
+  
+  // First pass: convert page titles to H1
   $("p").each((_, el) => {
     const $el = $(el);
     const text = $el.text().trim();
     if (!text) return;
-    if (looksLikeQuestionHeading(text) || looksLikeShortTitle(text) || looksLikeContactLabel(text)) {
+    if (looksLikePageTitle(text)) {
+      $el.replaceWith(`<h1>${text}</h1>`);
+    }
+  });
+  $("p").each((_, el) => {
+    const $el = $(el);
+    const text = $el.text().trim();
+    if (!text) return;
+    if (looksLikeQuestionHeading(text) || looksLikeShortTitle(text) || looksLikeContactLabel(text) || looksLikeIncludeSectionLabel(text)) {
       $el.replaceWith(`<h3>${text}</h3>`);
+    }
+  });
+
+  // Split paragraphs that start with a heading-like first line followed by a <br>
+  $("p").each((_, el) => {
+    const $el = $(el);
+    const html = $el.html() || "";
+    const m = html.match(/^\s*([^<]+?)\s*<br\s*\/?>([\s\S]*)$/i);
+    if (!m) return;
+    const first = m[1].trim();
+    const rest = m[2].trim();
+    const isHeadingFirst = looksLikeQuestionHeading(first) || looksLikeShortTitle(first) || /^(nuestro compromiso|explora m[aá]s|no es turismo|es una experiencia)/i.test(first);
+    if (isHeadingFirst) {
+      const level = looksLikeQuestionHeading(first) ? 'h3' : first.length < 28 ? 'h2' : 'h3';
+      $el.replaceWith(`<${level}>${first}</${level}><p>${rest}</p>`);
     }
   });
 
@@ -254,6 +310,20 @@ async function convertDocxToHtml(docxPath) {
       return `<a href="${href}" target="_blank" rel="noopener">${m}<\/a>`;
     });
     $el.html(html);
+  });
+
+  // Process and style images from DOCX
+  $("img").each((_, el) => {
+    const $img = $(el);
+    const src = $img.attr('src');
+    if (src) {
+      // Add styling to all images
+      $img.addClass('docx-image');
+      // Ensure alt text if missing
+      if (!$img.attr('alt')) {
+        $img.attr('alt', 'Imagen del documento');
+      }
+    }
   });
 
   // Mark the first paragraph after the first heading as a lead
@@ -349,14 +419,16 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 /* Mobile menu toggle */
 .menu-btn{display:none}
 @media (max-width:680px){
-  .menu-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid #d9dee2;background:#fff;color:var(--ink);border-radius:10px;padding:8px 10px;font-weight:700}
-  nav{width:100%;margin-top:10px}
-  .nav{display:none;flex-direction:column;gap:8px}
+  .menu-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid #d9dee2;background:#fff;color:var(--ink);border-radius:10px;padding:8px 10px;font-weight:700;z-index:1001;cursor:pointer}
+  .site-header{position:relative;flex-wrap:wrap}
+  nav{width:100%;margin-top:10px;position:relative}
+  .nav{display:none;flex-direction:column;gap:12px;position:absolute;top:100%;left:0;right:0;background:var(--card);padding:20px;border-radius:0 0 14px 14px;box-shadow:0 8px 26px rgba(0,0,0,.15);z-index:1000;border-top:1px solid #e9ecef}
   .nav.open{display:flex}
+  .nav a{width:100%;text-align:left;padding:12px 16px;border-radius:8px;margin:2px 0}
 }
 
 /* Layout */
-.container{max-width:1180px;margin:28px auto;padding:0 18px}
+.container{max-width:1180px;margin:28px auto;padding:0 18px;background:var(--card);border-radius:14px;box-shadow:0 10px 26px rgba(0,0,0,.12)}
 
 /* Hero */
 .hero{position:relative}
@@ -385,6 +457,7 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 .content h3{font-size:1.25rem;color:var(--ink);margin:18px 0 8px 0}
 .content p{font-size:1.02rem;color:var(--ink-2)}
 .content strong{color:var(--ink)}
+.content h1 strong,.content h2 strong,.content h3 strong{color:var(--brand);font-weight:800}
 .content a{color:var(--brand-2);text-decoration:underline}
 .content h1 .anchor,.content h2 .anchor,.content h3 .anchor{opacity:0;margin-left:.5ch;font-size:.8em;color:#a1a6aa;text-decoration:none}
 .content h1:hover .anchor,.content h2:hover .anchor,.content h3:hover .anchor{opacity:1}
@@ -394,7 +467,8 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 .content hr{border:none;height:1px;background:#e3e7ea;margin:24px 0}
 
 /* Media inside content from DOCX */
-.content img,.content video,.content iframe{display:block;max-width:100%;height:auto;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.content img,.content video,.content iframe{display:block;max-width:60%;height:auto;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.12);margin:16px auto}
+.content .docx-image{max-width:50%;height:auto;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.1);margin:12px auto;display:block}
 .content table{width:100%;border-collapse:separate;border-spacing:0;margin:14px 0;border:1px solid #e1e6ea;border-radius:12px;overflow:hidden}
 .content table th,.content table td{padding:10px 12px;border-bottom:1px solid #e9eef1}
 .content table th{background:#f5f7f9;text-align:left}
@@ -426,5 +500,6 @@ build().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
 
 
