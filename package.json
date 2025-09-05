@@ -1,0 +1,18 @@
+{
+  "name": "culturasia-repo",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "build": "node build.js",
+    "start": "npx serve public -l 5173"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "cheerio": "1.1.2",
+    "mammoth": "1.10.0",
+    "serve": "14.2.5"
+  }
+}

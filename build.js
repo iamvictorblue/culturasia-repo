@@ -1,0 +1,430 @@
+const fs = require("fs");
+const path = require("path");
+const mammoth = require("mammoth");
+const cheerio = require("cheerio");
+
+const DOCS_DIR = path.resolve(__dirname, "docx");
+const PUBLIC_DIR = path.resolve(__dirname, "public");
+const ASSETS_DIR = path.resolve(__dirname, "EUROTRIP 2026");
+
+/**
+ * Resolve actual .docx filenames in a resilient way (ignores accents/case)
+ */
+function normalize(text) {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function findDocxByKeywords(keywords) {
+  const files = fs.readdirSync(DOCS_DIR).filter((f) => f.toLowerCase().endsWith(".docx"));
+  const target = files.find((f) => {
+    const n = normalize(f);
+    return keywords.every((k) => n.includes(normalize(k)));
+  });
+  return target || null;
+}
+
+function slugify(text) {
+  const base = normalize(text)
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-");
+  return base || "seccion";
+}
+
+const pages = [
+  {
+    file: () => findDocxByKeywords(["informacion", "general"]),
+    slug: "informacion-general",
+    label: "Información General",
+    title: "Información General",
+  },
+  {
+    file: () => findDocxByKeywords(["que", "incluye", "viaje"]),
+    slug: "que-incluye",
+    label: "¿Qué incluye el viaje?",
+    title: "¿Qué incluye el viaje?",
+  },
+  {
+    file: () => findDocxByKeywords(["costo", "viaje"]),
+    slug: "costo-y-metodos-de-pago",
+    label: "Costo y métodos de pago",
+    title: "Costo y métodos de pago",
+  },
+  {
+    file: () => findDocxByKeywords(["preguntas", "frecuentes"]),
+    slug: "preguntas-frecuentes",
+    label: "Preguntas frecuentes",
+    title: "Preguntas frecuentes",
+  },
+  {
+    file: () => findDocxByKeywords(["contacto"]),
+    slug: "contacto",
+    label: "Contacto",
+    title: "Contacto",
+  },
+];
+
+const NAV = [
+  { href: "index.html", label: "Home" },
+  ...pages.map((p) => ({ href: `${p.slug}.html`, label: p.label })),
+];
+
+function ensureDir(dir) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+function copyAsset(srcName, destName) {
+  const src = path.join(ASSETS_DIR, srcName);
+  const dest = path.join(PUBLIC_DIR, "assets", destName);
+  if (fs.existsSync(src)) {
+    ensureDir(path.dirname(dest));
+    fs.copyFileSync(src, dest);
+    return path.relative(PUBLIC_DIR, dest).replace(/\\/g, "/");
+  }
+  return null;
+}
+
+function renderTemplate({ title, content, active }) {
+  const navHtml = NAV.map((n) => {
+    const isActive = n.label === active;
+    return `<li><a ${isActive ? 'class="active"' : ""} href="${n.href}">${n.label}</a></li>`;
+  }).join("");
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${title} • CulturAsiaTour 2026</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+  <meta name="description" content="CulturAsiaTour 2026 - Viaje educativo a Corea del Sur y Japón" />
+  <meta name="theme-color" content="#b54b4b" />
+  <link rel="icon" href="/assets/logo.png" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="CulturAsiaTour Logo" />
+      <div>
+        <strong>CulturAsiaTour</strong>
+        <span>Viaje educativo 2026</span>
+      </div>
+    </div>
+    <button class="menu-btn" aria-expanded="false" aria-controls="site-nav">Menú</button>
+    <nav id="site-nav">
+      <ul class="nav">${navHtml}</ul>
+    </nav>
+  </header>
+
+  <main class="container">
+    ${content}
+  </main>
+
+  <footer class="site-footer">
+    <p>© ${new Date().getFullYear()} CulturAsiaTour. Publicado en Netlify.</p>
+  </footer>
+  <script>
+    (function(){
+      var btn=document.querySelector('.menu-btn');
+      var nav=document.querySelector('.nav');
+      if(btn&&nav){
+        btn.addEventListener('click',function(){
+          var open=nav.classList.toggle('open');
+          btn.setAttribute('aria-expanded', String(open));
+        });
+      }
+      // Smooth scrolling for anchor links
+      document.addEventListener('click',function(e){
+        var a=e.target.closest('a[href^="#"]');
+        if(!a) return;
+        var id=a.getAttribute('href').slice(1);
+        var el=document.getElementById(id);
+        if(el){
+          e.preventDefault();
+          el.scrollIntoView({behavior:'smooth',block:'start'});
+          history.replaceState(null,'','#'+id);
+        }
+      });
+      // Back to top button
+      var topBtn=document.createElement('button');
+      topBtn.className='back-to-top';
+      topBtn.title='Volver arriba';
+      topBtn.innerText='↑';
+      document.body.appendChild(topBtn);
+      topBtn.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'});});
+      var toggleTop=function(){topBtn.style.display=(window.scrollY>320)?'inline-flex':'none'};
+      toggleTop();
+      window.addEventListener('scroll',toggleTop,{passive:true});
+    })();
+  </script>
+  <script>
+    (function(){
+      var link=document.querySelector('[data-lightbox="poster"]');
+      if(!link) return;
+      var overlay=document.createElement('div');
+      overlay.className='lightbox';
+      overlay.setAttribute('hidden','');
+      var img=document.createElement('img');
+      overlay.appendChild(img);
+      document.body.appendChild(overlay);
+
+      function open(src){
+        img.src=src; overlay.removeAttribute('hidden');
+      }
+      function close(){ overlay.setAttribute('hidden',''); img.src=''; }
+
+      link.addEventListener('click',function(e){
+        e.preventDefault(); open(link.getAttribute('href'));
+      });
+      overlay.addEventListener('click',function(){ close(); });
+      document.addEventListener('keydown',function(e){ if(e.key==='Escape') close(); });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+async function convertDocxToHtml(docxPath) {
+  const result = await mammoth.convertToHtml({ path: docxPath }, {
+    styleMap: [
+      "p[style-name='Heading 1'] => h1:fresh",
+      "p[style-name='Heading 2'] => h2:fresh",
+      "p[style-name='Heading 3'] => h3:fresh",
+      "u => u",
+      "b => strong",
+      "i => em",
+    ],
+  });
+  // Post-process to enhance headings and leading paragraph
+  const $ = cheerio.load(result.value);
+
+  // Promote strong-only paragraphs that look like headings
+  $("p").each((_, el) => {
+    const $el = $(el);
+    const html = $el.html() || "";
+    const text = $el.text().trim();
+    const isStrongOnly = /^\s*<strong>[\s\S]*<\/strong>\s*$/.test(html);
+    const isLikelyHeading = /^(introducción|informacion general|información general|que incluye|qué incluye|costo|metodos de pago|métodos de pago|preguntas frecuentes|contacto|itinerario|objetivos|políticas|politicas|incluye|no incluye)/i.test(text);
+    if (isStrongOnly || isLikelyHeading) {
+      // Decide level by length
+      const level = text.length < 26 ? "h1" : text.length < 58 ? "h2" : "h3";
+      $el.replaceWith(`<${level}>${text}</${level}>`);
+    }
+  });
+
+  // Secondary pass: turn short question lines or title-like lines into h3 headings
+  function looksLikeQuestionHeading(text){
+    return /^¿.*\?$/.test(text) && text.length <= 120;
+  }
+  function looksLikeShortTitle(text){
+    if (text.length < 4 || text.length > 90) return false;
+    if (/[\.\!\?]{1}.*\w/.test(text)) return false; // avoid paragraphs with sentences
+    const kw = /(itinerario|requisitos|incluye|no incluye|costo|costos|pagos|metodos de pago|métodos de pago|registro|inscripción|inscripcion|informacion|información|alojamiento|transporte|seguro|contacto|politicas|políticas)/i;
+    return kw.test(text);
+  }
+  function looksLikeContactLabel(text){
+    const label = /^(correo|email|e-mail|tel[eé]fono|telefono|whatsapp|coordinador|director|sitio web|web|redes sociales|instagram|facebook|qr|c[óo]digo qr|codigo qr|escanea|oficina|direcci[óo]n|horario|atenci[óo]n)(:|\b)/i;
+    return label.test(text) && text.length <= 80;
+  }
+  $("p").each((_, el) => {
+    const $el = $(el);
+    const text = $el.text().trim();
+    if (!text) return;
+    if (looksLikeQuestionHeading(text) || looksLikeShortTitle(text) || looksLikeContactLabel(text)) {
+      $el.replaceWith(`<h3>${text}</h3>`);
+    }
+  });
+
+  // Linkify emails and URLs inside paragraphs
+  $("p").each((_, el) => {
+    const $el = $(el);
+    let html = $el.html() || "";
+    html = html.replace(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, '<a href="mailto:$1">$1<\/a>');
+    html = html.replace(/((https?:\/\/|www\.)[^\s<]+)/g, (m) => {
+      const href = m.startsWith('http') ? m : `https://${m}`;
+      return `<a href="${href}" target="_blank" rel="noopener">${m}<\/a>`;
+    });
+    $el.html(html);
+  });
+
+  // Mark the first paragraph after the first heading as a lead
+  const firstHeading = $("h1,h2").first();
+  if (firstHeading.length) {
+    const nextPara = firstHeading.nextAll("p").filter((i, el) => $(el).text().trim().length > 0).first();
+    if (nextPara.length) nextPara.addClass("lead");
+  }
+
+  // Ensure headings have IDs for anchors; de-duplicate IDs
+  const usedIds = new Set();
+  $("h1,h2,h3").each((_, el) => {
+    const $h = $(el);
+    const base = slugify($h.text());
+    let id = base;
+    let i = 2;
+    while (usedIds.has(id)) id = `${base}-${i++}`;
+    usedIds.add(id);
+    $h.attr("id", id);
+    // Insert an anchor link icon
+    const anchor = `<a class="anchor" href="#${id}" aria-label="Enlace a la sección">#</a>`;
+    if (!$h.find('a.anchor').length) $h.append(anchor);
+  });
+
+  return $.html();
+}
+
+async function build() {
+  ensureDir(PUBLIC_DIR);
+  ensureDir(path.join(PUBLIC_DIR, "assets"));
+
+  const logo = copyAsset("ASIATRIP 2026 (FACEBOOK AVATAR).jpg", "logo.png");
+  const bannerH = copyAsset("ASIATRIP 2026 (FACEBOOK BANNER).jpg", "banner-horizontal.jpg");
+  const poster = copyAsset("ASIATRIP2026 (FLYER) 8.5X11.jpg", "poster.jpg");
+  const bannerV = copyAsset("ASIATRIP2026 (ROLLUP BANNER) 33X82.jpg", "banner-vertical.jpg");
+  if (!logo) {
+    console.warn("Logo file not found in assets directory.");
+  }
+
+  // Home page
+  const homeHtml = renderTemplate({
+    title: "Home",
+    active: "Home",
+    content: `
+      <section class="hero">
+        ${bannerH ? `<img class="hero-img" src="/${bannerH}" alt="Banner"/>` : ""}
+        <div class="hero-text">
+          <h1>¡Corea del Sur y Japón te esperan!</h1>
+          <p>20 de mayo al 3 de junio de 2026 · Viaje cultural de 15 días</p>
+        </div>
+      </section>
+      <section class="grid">
+        ${poster ? `<a class="poster-link" href="/${poster}" data-lightbox="poster"><img class="poster" src="/${poster}" alt="Poster principal"/></a>` : ""}
+      </section>
+    `,
+  });
+  fs.writeFileSync(path.join(PUBLIC_DIR, "index.html"), homeHtml, "utf8");
+
+  for (const page of pages) {
+    const fileName = typeof page.file === "function" ? page.file() : page.file;
+    if (!fileName) {
+      console.warn(`Could not resolve DOCX for: ${page.label}`);
+      continue;
+    }
+    const filePath = path.join(DOCS_DIR, fileName);
+    if (!fs.existsSync(filePath)) {
+      console.warn(`Missing DOCX: ${fileName}`);
+      continue;
+    }
+    const html = await convertDocxToHtml(filePath);
+    const full = renderTemplate({ title: page.title, active: page.label, content: `<article class="content">${html}</article>` });
+    fs.writeFileSync(path.join(PUBLIC_DIR, `${page.slug}.html`), full, "utf8");
+  }
+
+  // Styles
+  const styles = `:root{--bg:#cfd6da;--brand:#b54b4b;--brand-2:#8a3434;--ink:#17181a;--ink-2:#3b3d40;--card:#ffffff}
+*{box-sizing:border-box}
+html{font-size:16px}
+@media (max-width:980px){html{font-size:15px}}
+@media (max-width:720px){html{font-size:14px}}
+@media (max-width:480px){html{font-size:13.5px}}
+body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+
+/* Header and nav */
+.site-header{display:flex;justify-content:space-between;align-items:center;padding:16px 22px;background:linear-gradient(180deg,#eef2f5,rgba(238,242,245,.9));border-bottom:4px solid var(--brand)}
+.brand{display:flex;gap:12px;align-items:center}
+.brand img{width:52px;height:52px;border-radius:8px;object-fit:cover;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.brand strong{display:block;font-weight:800;letter-spacing:.3px;font-size:1.05rem}
+.brand span{display:block;font-size:.86rem;color:var(--ink-2)}
+.nav{display:flex;gap:10px;list-style:none;margin:0;padding:0;flex-wrap:wrap}
+.nav a{display:block;text-decoration:none;color:var(--ink);font-weight:700;padding:10px 12px;border-radius:10px;transition:all .18s ease}
+.nav a.active,.nav a:hover{background:var(--brand);color:#fff;box-shadow:0 6px 16px rgba(181,75,75,.35)}
+/* Mobile menu toggle */
+.menu-btn{display:none}
+@media (max-width:680px){
+  .menu-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid #d9dee2;background:#fff;color:var(--ink);border-radius:10px;padding:8px 10px;font-weight:700}
+  nav{width:100%;margin-top:10px}
+  .nav{display:none;flex-direction:column;gap:8px}
+  .nav.open{display:flex}
+}
+
+/* Layout */
+.container{max-width:1180px;margin:28px auto;padding:0 18px}
+
+/* Hero */
+.hero{position:relative}
+.hero-img{width:100%;height:360px;object-fit:cover;border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.16)}
+.hero-text{position:absolute;left:24px;bottom:18px;background:linear-gradient(90deg,rgba(0,0,0,.65),rgba(0,0,0,.35));color:#fff;padding:14px 16px;border-radius:10px}
+.hero-text h1{margin:0 0 4px 0;font-size:2rem;letter-spacing:.2px}
+.hero-text p{margin:0;font-weight:600}
+
+/* Home grid visuals */
+.grid{display:grid;grid-template-columns:minmax(280px,800px);justify-content:center;gap:20px;margin-top:24px}
+.grid img{width:100%;height:auto;display:block}
+.poster{width:100%;border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.14);object-fit:cover}
+.poster-link{position:relative;display:block}
+.poster-link:after{content:"Ver";position:absolute;right:12px;bottom:12px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;padding:6px 10px;border-radius:8px;opacity:.9}
+
+/* Lightbox */
+.lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px}
+.lightbox img{max-width:96vw;max-height:92vh;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+.lightbox[hidden]{display:none}
+
+/* Typography scale */
+.content{background:var(--card);padding:24px;border-radius:14px;box-shadow:0 10px 26px rgba(0,0,0,.12);line-height:1.7}
+.content .lead{font-size:1.15rem;color:#2b2e31;line-height:1.85;background:#fbfbfc;border-left:4px solid #e3e7ea;padding:10px 12px;border-radius:8px}
+.content h1{font-size:2.3rem;color:var(--brand);margin:6px 0 14px 0;line-height:1.2}
+.content h2{font-size:1.65rem;color:var(--brand-2);margin:22px 0 10px 0}
+.content h3{font-size:1.25rem;color:var(--ink);margin:18px 0 8px 0}
+.content p{font-size:1.02rem;color:var(--ink-2)}
+.content strong{color:var(--ink)}
+.content a{color:var(--brand-2);text-decoration:underline}
+.content h1 .anchor,.content h2 .anchor,.content h3 .anchor{opacity:0;margin-left:.5ch;font-size:.8em;color:#a1a6aa;text-decoration:none}
+.content h1:hover .anchor,.content h2:hover .anchor,.content h3:hover .anchor{opacity:1}
+.content ul,.content ol{padding-left:1.3rem;margin:10px 0 16px}
+.content li{margin:6px 0}
+.content blockquote{margin:18px 0;padding:12px 16px;border-left:4px solid var(--brand);background:#faf5f5;border-radius:10px;color:var(--ink-2)}
+.content hr{border:none;height:1px;background:#e3e7ea;margin:24px 0}
+
+/* Media inside content from DOCX */
+.content img,.content video,.content iframe{display:block;max-width:100%;height:auto;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.content table{width:100%;border-collapse:separate;border-spacing:0;margin:14px 0;border:1px solid #e1e6ea;border-radius:12px;overflow:hidden}
+.content table th,.content table td{padding:10px 12px;border-bottom:1px solid #e9eef1}
+.content table th{background:#f5f7f9;text-align:left}
+.content table tr:last-child td{border-bottom:none}
+.content .table-wrapper{overflow:auto}
+
+/* Footer */
+.site-footer{padding:22px;text-align:center;color:#666}
+
+/* Small screens */
+@media (max-width:680px){
+  .hero-img{height:260px}
+  .hero-text h1{font-size:1.5rem}
+  .content{padding:18px}
+  .content h1{font-size:1.8rem}
+  .content h2{font-size:1.35rem}
+}
+
+/* Back to top */
+.back-to-top{position:fixed;right:18px;bottom:18px;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:var(--brand);color:#fff;border:none;box-shadow:0 10px 24px rgba(0,0,0,.2);cursor:pointer;opacity:.92}
+.back-to-top:hover{opacity:1}
+`;
+  fs.writeFileSync(path.join(PUBLIC_DIR, "styles.css"), styles, "utf8");
+
+  console.log("Site built into:", PUBLIC_DIR);
+}
+
+build().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+
+
