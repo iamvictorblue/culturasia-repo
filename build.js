@@ -97,10 +97,12 @@ function copyAsset(srcName, destName) {
 }
 
 function renderTemplate({ title, content, active }) {
-  const navHtml = NAV.map((n) => {
+  const navItems = NAV.map((n) => {
     const isActive = n.label === active;
     return `<li><a ${isActive ? 'class="active"' : ""} href="${n.href}">${n.label}</a></li>`;
-  }).join("");
+  });
+  const cta = `<li><a class="cta-link" href="http://www.efstudyabroad.com/2909747as" target="_blank" rel="noopener">INSCRÍBETE</a></li>`;
+  const navHtml = [...navItems, cta].join("");
 
   return `<!doctype html>
 <html lang="es">
@@ -111,15 +113,15 @@ function renderTemplate({ title, content, active }) {
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="styles.css" />
   <meta name="description" content="CulturAsiaTour 2026 - Viaje educativo a Corea del Sur y Japón" />
   <meta name="theme-color" content="#b54b4b" />
-  <link rel="icon" href="/assets/logo.png" />
+  <link rel="icon" href="assets/logo.png" />
 </head>
 <body>
   <header class="site-header">
     <div class="brand">
-      <img src="/assets/logo.png" alt="CulturAsiaTour Logo" />
+      <img src="assets/logo.png" alt="CulturAsiaTour Logo" />
       <div>
         <strong>CulturAsiaTour</strong>
         <span>Viaje educativo 2026</span>
@@ -300,9 +302,10 @@ async function convertDocxToHtml(docxPath) {
     }
   });
 
-  // Linkify emails and URLs inside paragraphs
+  // Linkify emails and URLs inside paragraphs (skip if already linked)
   $("p").each((_, el) => {
     const $el = $(el);
+    if ($el.find('a').length > 0) return; // avoid duplicating existing links
     let html = $el.html() || "";
     html = html.replace(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, '<a href="mailto:$1">$1<\/a>');
     html = html.replace(/((https?:\/\/|www\.)[^\s<]+)/g, (m) => {
@@ -369,14 +372,15 @@ async function build() {
     active: "Home",
     content: `
       <section class="hero">
-        ${bannerH ? `<img class="hero-img" src="/${bannerH}" alt="Banner"/>` : ""}
+        ${bannerH ? `<img class="hero-img" src="${bannerH}" alt="Banner"/>` : ""}
         <div class="hero-text">
           <h1>¡Corea del Sur y Japón te esperan!</h1>
           <p>20 de mayo al 3 de junio de 2026 · Viaje cultural de 15 días</p>
         </div>
       </section>
+      <div class="cta-wrap"><a class="cta-button" href="http://www.efstudyabroad.com/2909747as" target="_blank" rel="noopener">INSCRÍBETE</a></div>
       <section class="grid">
-        ${poster ? `<a class="poster-link" href="/${poster}" data-lightbox="poster"><img class="poster" src="/${poster}" alt="Poster principal"/></a>` : ""}
+        ${poster ? `<a class="poster-link" href="${poster}" data-lightbox="poster"><img class="poster" src="${poster}" alt="Poster principal"/></a>` : ""}
       </section>
     `,
   });
@@ -393,8 +397,108 @@ async function build() {
       console.warn(`Missing DOCX: ${fileName}`);
       continue;
     }
-    const html = await convertDocxToHtml(filePath);
-    const full = renderTemplate({ title: page.title, active: page.label, content: `<article class="content">${html}</article>` });
+    let html = await convertDocxToHtml(filePath);
+    const ctaHtml = `<div class="cta-wrap"><a class="cta-button" href="http://www.efstudyabroad.com/2909747as" target="_blank" rel="noopener">INSCRÍBETE</a></div>`;
+    // Inject one screenshot image per requested page
+    const screenshotBySlug = {
+      "informacion-general": "assets/Screenshot 2025-09-08 170602.png",
+      "que-incluye": "assets/Screenshot 2025-09-08 170609.png",
+      "preguntas-frecuentes": "assets/Screenshot 2025-09-08 170616.png",
+    };
+    const shot = screenshotBySlug[page.slug];
+    const isCostoOrContacto = page.slug === 'costo-y-metodos-de-pago' || page.slug === 'contacto';
+    // Place title (H1 or H2) first. For costo/contacto: show CTA after the first picture following the title.
+    // Otherwise: insert screenshot (if any) then CTA near the top after the title.
+    try {
+      const $content = cheerio.load(`<div id=\"__root__\">${html}</div>`);
+      const root = $content('#__root__');
+      const firstHeading = root.find('h1,h2').first();
+      if (firstHeading.length) {
+        // Move any top-of-page images (or paragraphs containing only an image) that appear before the first heading to after it
+        const children = root.children().toArray();
+        const idx = children.findIndex((el) => el === firstHeading[0]);
+        let insertAfter = firstHeading;
+        if (idx > 0) {
+          const beforeNodes = children.slice(0, idx);
+          beforeNodes.forEach((node) => {
+            const $node = $content(node);
+            const tag = ($node.get(0) && $node.get(0).tagName) || '';
+            if (tag === 'img') {
+              insertAfter.after($node);
+              insertAfter = $node;
+            } else if (tag === 'p') {
+              const imgs = $node.find('img');
+              const textOnly = $node.clone().find('img').remove().end().text().trim() === '';
+              if (imgs.length === 1 && textOnly) {
+                insertAfter.after($node);
+                insertAfter = $node;
+              }
+            }
+          });
+        }
+        // Insert dedicated screenshot (if any) after the current anchor
+        if (shot) {
+          const alt = `Imagen relacionada - ${page.label}`;
+          insertAfter.after(`<p><img class=\"screenshot\" src=\"${shot}\" alt=\"${alt}\"></p>`);
+          insertAfter = insertAfter.next();
+        }
+        if (isCostoOrContacto) {
+          // Find the first image after the current anchor and place CTA after it
+          let walker = insertAfter.next();
+          let imageContainer = null;
+          while (walker && walker.length) {
+            if (walker.is('img')) { imageContainer = walker; break; }
+            if (walker.is('p') && walker.find('img').length) { imageContainer = walker; break; }
+            walker = walker.next();
+          }
+          if (imageContainer) {
+            imageContainer.after(ctaHtml);
+          } else {
+            insertAfter.after(ctaHtml);
+          }
+        } else {
+          // Default: place CTA after the current anchor (after screenshot if present)
+          insertAfter.after(ctaHtml);
+        }
+        html = root.html();
+      } else {
+        // No heading found
+        if (isCostoOrContacto) {
+          const $root = cheerio.load(html)('body');
+          const firstImg = $root.find('img').first();
+          if (firstImg.length) {
+            const parentP = firstImg.closest('p');
+            if (parentP.length && parentP.clone().find('img').remove().end().text().trim() === '') {
+              parentP.after(ctaHtml);
+            } else {
+              firstImg.after(ctaHtml);
+            }
+            html = $root.html() || html;
+          } else {
+            html = `${ctaHtml}\\n${html}`;
+          }
+        } else {
+          if (shot) {
+            const alt = `Imagen relacionada - ${page.label}`;
+            html = `<p><img class=\"screenshot\" src=\"${shot}\" alt=\"${alt}\"></p>\\n${ctaHtml}\\n${html}`;
+          } else {
+            html = `${ctaHtml}\\n${html}`;
+          }
+        }
+      }
+    } catch (e) {
+      // Fallback behavior
+      if (isCostoOrContacto) {
+        html = `${html}\\n${ctaHtml}`;
+      } else if (shot) {
+        const alt = `Imagen relacionada - ${page.label}`;
+        html = `<p><img class=\"screenshot\" src=\"${shot}\" alt=\"${alt}\"></p>\\n${ctaHtml}\\n${html}`;
+      } else {
+        html = `${ctaHtml}\\n${html}`;
+      }
+    }
+    const articleClass = `content${page.slug === 'que-incluye' ? ' includes-page' : ''}`;
+    const full = renderTemplate({ title: page.title, active: page.label, content: `<article class="${articleClass}">${html}</article>` });
     fs.writeFileSync(path.join(PUBLIC_DIR, `${page.slug}.html`), full, "utf8");
   }
 
@@ -416,6 +520,8 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 .nav{display:flex;gap:10px;list-style:none;margin:0;padding:0;flex-wrap:wrap}
 .nav a{display:block;text-decoration:none;color:var(--ink);font-weight:700;padding:10px 12px;border-radius:10px;transition:all .18s ease}
 .nav a.active,.nav a:hover{background:var(--brand);color:#fff;box-shadow:0 6px 16px rgba(181,75,75,.35)}
+.nav .cta-link{background:var(--brand);color:#fff}
+.nav .cta-link:hover{background:var(--brand-2)}
 /* Mobile menu toggle */
 .menu-btn{display:none}
 @media (max-width:680px){
@@ -458,7 +564,7 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 .content p{font-size:1.02rem;color:var(--ink-2)}
 .content strong{color:var(--ink)}
 .content h1 strong,.content h2 strong,.content h3 strong{color:var(--brand);font-weight:800}
-.content a{color:var(--brand-2);text-decoration:underline}
+.content a:not(.cta-button){color:var(--brand-2);text-decoration:underline}
 .content h1 .anchor,.content h2 .anchor,.content h3 .anchor{opacity:0;margin-left:.5ch;font-size:.8em;color:#a1a6aa;text-decoration:none}
 .content h1:hover .anchor,.content h2:hover .anchor,.content h3:hover .anchor{opacity:1}
 .content ul,.content ol{padding-left:1.3rem;margin:10px 0 16px}
@@ -468,12 +574,49 @@ body{margin:0;padding:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,
 
 /* Media inside content from DOCX */
 .content img,.content video,.content iframe{display:block;max-width:60%;height:auto;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.12);margin:16px auto}
+.screenshot{max-width:28%}
 .content .docx-image{max-width:50%;height:auto;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.1);margin:12px auto;display:block}
 .content table{width:100%;border-collapse:separate;border-spacing:0;margin:14px 0;border:1px solid #e1e6ea;border-radius:12px;overflow:hidden}
 .content table th,.content table td{padding:10px 12px;border-bottom:1px solid #e9eef1}
 .content table th{background:#f5f7f9;text-align:left}
 .content table tr:last-child td{border-bottom:none}
 .content .table-wrapper{overflow:auto}
+
+/* CTA inside content */
+.cta-wrap{display:flex;justify-content:center;margin:18px 0 22px}
+.cta-button{display:inline-block;background:var(--brand-2);color:#fff;text-decoration:none;font-weight:800;padding:14px 22px;border-radius:12px;box-shadow:0 10px 22px rgba(181,75,75,.35);font-size:1.1rem;letter-spacing:.3px;min-width:260px;text-align:center}
+.content .cta-button{color:#fff !important;text-decoration:none !important}
+.content .cta-button:link,.content .cta-button:visited{color:#fff !important;text-decoration:none !important}
+.cta-button:hover{background:var(--brand)}
+
+/* Includes page enhancements */
+.includes-page{--hi-bg:#fff;--hi-border:#e6ebef;--hi-pill:#f1f4f6}
+.includes-page .lead{border-left-color:#ffd3d3;background:#fff7f7}
+.includes-page h1{letter-spacing:.3px}
+.includes-page h2{color:var(--brand);position:relative;padding-left:10px;margin:28px 0 12px}
+.includes-page h2:before{content:"";position:absolute;left:0;top:.38em;width:4px;height:1.1em;background:var(--brand);border-radius:4px}
+.includes-page h2:after{content:"";display:block;height:1px;background:linear-gradient(90deg,rgba(181,75,75,.35),rgba(0,0,0,0));margin-top:8px}
+.includes-page h3{color:#1f2328;margin:22px 0 10px;font-weight:800;letter-spacing:.2px}
+.includes-page h3:after{content:"";display:block;width:40px;height:3px;background:#e9ecef;border-radius:2px;margin-top:6px}
+.includes-page ul{list-style:none;padding-left:0}
+.includes-page ul>li{margin:10px 0;background:#fff;border:1px solid #e9edf1;border-radius:10px;padding:10px 12px;box-shadow:0 2px 8px rgba(0,0,0,.03)}
+.includes-page ul>li:before{content:none}
+.includes-page ul ul{margin:8px 0 6px 0;border-left:3px solid #eef2f5;padding-left:12px}
+.includes-page p{margin:12px 0 14px;line-height:1.85}
+.includes-page .lead{margin-top:10px;margin-bottom:18px}
+.includes-page details.accordion{border:1px solid #e1e6ea;border-radius:12px;padding:0 12px 10px;margin:12px 0;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.04)}
+.includes-page details.accordion summary{cursor:pointer;padding:12px 0;font-weight:800;color:var(--brand-2);list-style:none;display:flex;align-items:center;gap:8px}
+.includes-page details.accordion summary::before{content:"+";display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#f1f4f6;color:#333;font-weight:900}
+.includes-page details.accordion[open] summary::before{content:"–"}
+.includes-page details.accordion[open] summary{color:var(--brand)}
+.includes-page details.accordion summary::marker,.includes-page details.accordion summary::-webkit-details-marker{display:none}
+.includes-page .accent{background:linear-gradient(180deg,#fbfbfc,#f7f9fb);border:1px solid #e1e6ea;border-radius:12px;padding:12px 14px;margin:14px 0}
+.includes-page .callout{border-left:4px solid var(--brand);background:#fff7f7;border-radius:10px;padding:10px 12px}
+@media (max-width:680px){
+  .includes-page ul>li{padding:10px 12px}
+  .content h1{font-size:1.8rem}
+  .content h2{font-size:1.35rem}
+}
 
 /* Footer */
 .site-footer{padding:22px;text-align:center;color:#666}
